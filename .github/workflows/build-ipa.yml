@@ -34,10 +34,10 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Release-iphoneos/PythonTools.app Payload/
-          zip -qry PythonTools-unsigned.ipa Payload
-          ls -lh PythonTools-unsigned.ipa
+          zip -qry PythonTools-offline-unsigned.ipa Payload
+          ls -lh PythonTools-offline-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PythonTools-unsigned-ipa
-          path: PythonTools-unsigned.ipa
+          name: PythonTools-offline-unsigned-ipa
+          path: PythonTools-offline-unsigned.ipa
