@@ -42,7 +42,7 @@ def api_files(base, repo):
 def fetch(repo, rel, dest, size, retries=8):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     for attempt in range(1, retries + 1):
-        base = MIRROR if attempt <= retries // 2 else FALLBACK
+        base = FALLBACK if attempt <= retries // 2 else MIRROR
         url = "%s/%s/resolve/main/%s" % (base, repo, rel)
         try:
             if os.path.exists(dest) and os.path.getsize(dest) == size:
@@ -86,7 +86,11 @@ def main():
     os.makedirs(DEST, exist_ok=True)
     jobs, total = [], 0
     for tag, repo in REPOS.items():
-        files = api_files(MIRROR, repo)
+        try:
+            files = api_files(FALLBACK, repo)
+        except Exception as e:
+            log("huggingface API 失败(%s)，改用镜像列表" % e)
+            files = api_files(MIRROR, repo)
         repo_total = sum(f.get("size", 0) for f in files)
         for f in files:
             jobs.append((repo, f["path"], os.path.join(DEST, tag, f["path"]), f.get("size", 0)))
