@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CI 用：从 hf-mirror 下载两个 MLC 模型文件到 <repo>/models/{3b,15b}"""
+"""CI 用：下载两个 MLC 模型文件到 <repo>/models/{3b,15b}（hf-mirror 优先，失败回退 huggingface）"""
 import json
 import os
 import sys
@@ -12,7 +12,8 @@ try:
 except Exception:
     pass
 
-BASE = "https://hf-mirror.com"
+MIRROR = "https://hf-mirror.com"
+FALLBACK = "https://huggingface.co"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEST = os.path.join(ROOT, "models")
 REPOS = {
@@ -30,33 +31,31 @@ def log(msg):
     print("[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
 
-def api_files(repo):
-    url = "%s/api/models/%s/tree/main?recursive=true" % (BASE, repo)
+def api_files(base, repo):
+    url = "%s/api/models/%s/tree/main?recursive=true" % (base, repo)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = json.load(r)
     return [f for f in data if f.get("type") == "file"]
 
 
-def fetch(url, dest, size, retries=6):
+def fetch(repo, rel, dest, size, retries=8):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     for attempt in range(1, retries + 1):
+        base = MIRROR if attempt <= retries // 2 else FALLBACK
+        url = "%s/%s/resolve/main/%s" % (base, repo, rel)
         try:
-            have = os.path.getsize(dest) if os.path.exists(dest) else 0
-            if have == size:
+            if os.path.exists(dest) and os.path.getsize(dest) == size:
                 with lock:
                     done_bytes[0] += size
                     done_files[0] += 1
                 return
-            if have > size:
+            # 每次都从零下载：镜像对 Range 请求可能返回完整响应，续传会写坏文件
+            if os.path.exists(dest):
                 os.remove(dest)
-                have = 0
-            headers = {"User-Agent": "Mozilla/5.0"}
-            if have:
-                headers["Range"] = "bytes=%d-" % have
-            req = urllib.request.Request(url, headers=headers)
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=120) as r:
-                with open(dest, "ab" if have else "wb") as f:
+                with open(dest, "wb") as f:
                     while True:
                         chunk = r.read(1 << 20)
                         if not chunk:
@@ -65,14 +64,19 @@ def fetch(url, dest, size, retries=6):
                         with lock:
                             done_bytes[0] += len(chunk)
             if os.path.getsize(dest) != size:
-                raise IOError("大小不符")
+                raise IOError("大小不符 %d/%d" % (os.path.getsize(dest), size))
             with lock:
                 done_files[0] += 1
                 if done_files[0] % 10 == 0:
                     log("进度 %d 文件 / %.2f GiB" % (done_files[0], done_bytes[0] / 1073741824))
             return
         except Exception as e:
-            log("重试 %d/%d %s: %s" % (attempt, retries, os.path.basename(dest), e))
+            log("重试 %d/%d %s (%s): %s" % (attempt, retries, os.path.basename(dest), base, e))
+            if os.path.exists(dest):
+                try:
+                    os.remove(dest)
+                except Exception:
+                    pass
             time.sleep(min(3 * attempt, 20))
     with lock:
         errors.append(dest)
@@ -82,15 +86,13 @@ def main():
     os.makedirs(DEST, exist_ok=True)
     jobs, total = [], 0
     for tag, repo in REPOS.items():
-        files = api_files(repo)
+        files = api_files(MIRROR, repo)
         repo_total = sum(f.get("size", 0) for f in files)
         for f in files:
-            jobs.append(("%s/%s/resolve/main/%s" % (BASE, repo, f["path"]),
-                         os.path.join(DEST, tag, f["path"]), f.get("size", 0)))
+            jobs.append((repo, f["path"], os.path.join(DEST, tag, f["path"]), f.get("size", 0)))
         total += repo_total
         log("%s: %d 个文件, %.2f GiB" % (tag, len(files), repo_total / 1073741824))
-    need = total
-    log("合计 %.2f GiB" % (need / 1073741824))
+    log("合计 %.2f GiB" % (total / 1073741824))
 
     queue = list(jobs)
     qlock = threading.Lock()
@@ -100,8 +102,8 @@ def main():
             with qlock:
                 if not queue:
                     return
-                url, dest, size = queue.pop(0)
-            fetch(url, dest, size)
+                repo, rel, dest, size = queue.pop(0)
+            fetch(repo, rel, dest, size)
 
     threads = [threading.Thread(target=worker) for _ in range(THREADS)]
     for t in threads:
@@ -110,14 +112,14 @@ def main():
         t.join()
 
     got = 0
-    for _, dest, size in jobs:
+    for _, _, dest, size in jobs:
         if os.path.exists(dest):
             got += os.path.getsize(dest)
     log("完成: %d/%d 文件, %.2f GiB, 错误 %d" % (done_files[0], len(jobs), got / 1073741824, len(errors)))
-    if errors or got != need:
+    if errors or got != total:
         for e in errors:
             log("失败: " + e)
-        log("校验失败: 期望 %d 字节, 实得 %d 字节" % (need, got))
+        log("校验失败: 期望 %d 字节, 实得 %d 字节" % (total, got))
         sys.exit(1)
 
 

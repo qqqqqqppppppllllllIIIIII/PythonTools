@@ -49,20 +49,23 @@ jobs:
           file "$APP/PythonTools"
           cp -R models "$APP/models"
           cp PythonTools/webllm.mjs "$APP/webllm.mjs"
+          rm -rf models
           du -sh "$APP" "$APP/models/3b" "$APP/models/15b"
+          df -h /
 
       - name: Package IPA
         run: |
           mkdir -p Payload
-          cp -R "build/Release-iphoneos/PythonTools.app" Payload/
+          mv "build/Release-iphoneos/PythonTools.app" Payload/
           zip -qry -0 PythonTools-bundled-unsigned.ipa Payload
-          rm -rf Payload models build
+          rm -rf Payload build
           ls -lh PythonTools-bundled-unsigned.ipa
           shasum -a 256 PythonTools-bundled-unsigned.ipa | tee SHA256SUMS.txt
           split -b 1700m PythonTools-bundled-unsigned.ipa ipa-part-
           rm -f PythonTools-bundled-unsigned.ipa
           shasum -a 256 ipa-part-* >> SHA256SUMS.txt
           ls -lh ipa-part-*
+          df -h /
 
       - name: Publish release
         env:
