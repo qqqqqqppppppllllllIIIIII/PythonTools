@@ -1,0 +1,8 @@
+build/
+build/obj/
+Payload/
+models/
+PythonTools/webllm.mjs
+*.ipa
+ipa-part-*
+*.xcuserstate
