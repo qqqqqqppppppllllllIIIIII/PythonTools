@@ -1,0 +1,81 @@
+name: Build PythonTools bundled IPA (3B + 1.5B models)
+
+# 把两个 WebLLM 模型打进 PythonTools App 包，产出未签名 IPA。
+# IPA 约 2.5GB，超过 Actions artifact 存储限额，改为 GitHub Release 分卷附件。
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "PythonTools/**"
+      - "scripts/download_models.py"
+      - ".github/workflows/build-python-bundled-ipa.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Download models (3B + 1.5B, ~2.45 GiB)
+        run: python3 scripts/download_models.py
+
+      - name: Download WebLLM runtime
+        run: |
+          curl -fL --retry 5 --retry-delay 3 -o PythonTools/webllm.mjs \
+            "https://fastly.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm"
+          ls -l PythonTools/webllm.mjs
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild \
+            -project PythonTools.xcodeproj \
+            -target PythonTools \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            OBJROOT="$PWD/build/obj" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Bundle models into app
+        run: |
+          APP="build/Release-iphoneos/PythonTools.app"
+          file "$APP/PythonTools"
+          cp -R models "$APP/models"
+          cp PythonTools/webllm.mjs "$APP/webllm.mjs"
+          rm -rf models
+          du -sh "$APP" "$APP/models/3b" "$APP/models/15b"
+          df -h /
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          mv "build/Release-iphoneos/PythonTools.app" Payload/
+          zip -qry -0 PythonTools-bundled-unsigned.ipa Payload
+          rm -rf Payload build
+          ls -lh PythonTools-bundled-unsigned.ipa
+          shasum -a 256 PythonTools-bundled-unsigned.ipa | tee SHA256SUMS.txt
+          split -b 1700m PythonTools-bundled-unsigned.ipa ipa-part-
+          rm -f PythonTools-bundled-unsigned.ipa
+          shasum -a 256 ipa-part-* >> SHA256SUMS.txt
+          ls -lh ipa-part-*
+          df -h /
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="python-ipa-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" ipa-part-* SHA256SUMS.txt \
+            --title "PythonTools bundled IPA ${TAG}" \
+            --notes "未签名 IPA，内置 Qwen2.5-Coder 3B + 1.5B，按 1700MB 分卷，需重签后安装。"
