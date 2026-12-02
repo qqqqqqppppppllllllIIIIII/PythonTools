@@ -1,0 +1,42 @@
+name: Build unsigned IPA
+
+# 云端 macOS 构建：push 到 GitHub 后手动触发，或直接在 Actions 页面 Run workflow。
+# 产物为未签名 IPA（artifact），需本机用 Sideloadly / AltStore 重签安装。
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild \
+            -project PythonTools.xcodeproj \
+            -target PythonTools \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PythonTools.app Payload/
+          zip -qry PythonTools-unsigned.ipa Payload
+          ls -lh PythonTools-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PythonTools-unsigned-ipa
+          path: PythonTools-unsigned.ipa

@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Python 学习工具 · Dock 版</title>
+<script>
+  (function () {
+    try {
+      var p = localStorage.getItem("py_theme") || "system";
+      var dark = p === "dark" || (p === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    } catch (e) { document.documentElement.dataset.theme = "dark"; }
+  })();
+</script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<style>
+  :root {
+    --mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+    --dock-w: 74px;
+    --radius: 12px;
+  }
+  /* 深色(黑)主题 */
+  html[data-theme="dark"] {
+    --bg: #0c0c0c; --panel: #161616; --panel2: #1e1e1e; --panel3: #262626;
+    --border: #2e2e2e; --border2: #3a3a3a; --text: #f0f0f0; --muted: #9a9a9a;
+    --accent: #ffffff; --accent-inv: #0c0c0c; --dock-bg: #111111; --dock-active: #2a2a2a;
+    --hover: #232323; --editor-bg: #101010; --shadow: rgba(0,0,0,.5);
+    --tk-code: #4cc38a; --tk-comment: #e0b84d; --tk-string: #e08d5a;
+    --tk-keyword: #6cb2ff; --tk-builtin: #c792ea; --tk-number: #f0a35e;
+  }
+  /* 浅色(白)主题 */
+  html[data-theme="light"] {
+    --bg: #f2f2f2; --panel: #ffffff; --panel2: #fafafa; --panel3: #f0f0f0;
+    --border: #e0e0e0; --border2: #cccccc; --text: #111111; --muted: #6a6a6a;
+    --accent: #000000; --accent-inv: #ffffff; --dock-bg: #ffffff; --dock-active: #ececec;
+    --hover: #f5f5f5; --editor-bg: #fbfbfb; --shadow: rgba(0,0,0,.12);
+    --tk-code: #0f7a3d; --tk-comment: #9a7b00; --tk-string: #b25a00;
+    --tk-keyword: #0b5cad; --tk-builtin: #7c3aed; --tk-number: #c2410c;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; overflow: hidden;
+  }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); font-size: 13px; }
+
+  .shell { display: flex; height: 100vh; }
+
+  /* ============ Dock ============ */
+  .dock {
+    width: var(--dock-w); flex: none; background: var(--dock-bg); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 10px; z-index: 10;
+  }
+  .dock-logo {
+    width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none; background: var(--panel2); border: 1px solid var(--border);
+    transition: .15s; margin-bottom: 6px; color: var(--accent);
+  }
+  .dock-logo svg { width: 26px; height: 26px; }
+  .dock-logo:hover { transform: scale(1.06); border-color: var(--border2); }
+  .dock-item {
+    position: relative; width: 50px; height: 50px; border-radius: 14px; display: flex; align-items: center;
+    justify-content: center; background: transparent; border: none; cursor: pointer; padding: 0;
+    transition: .15s; color: var(--muted);
+  }
+  .dock-item svg { width: 25px; height: 25px; }
+  .dock-item img { width: 28px; height: 28px; object-fit: contain; border-radius: 5px; }
+  .dock-item:hover { background: var(--hover); color: var(--text); }
+  .dock-item.active { background: var(--dock-active); color: var(--accent); }
+  .dock-item.active::before {
+    content: ""; position: absolute; left: -14px; top: 50%; transform: translateY(-50%);
+    width: 4px; height: 26px; border-radius: 3px; background: var(--accent);
+  }
+  .dock-item::after {
+    content: attr(data-label); position: absolute; left: 62px; top: 50%; transform: translateY(-50%);
+    background: var(--panel3); color: var(--text); border: 1px solid var(--border);
+    padding: 5px 10px; border-radius: 8px; font-size: 12px; white-space: nowrap; pointer-events: none;
+    opacity: 0; transition: .12s; z-index: 30;
+  }
+  .dock-item:hover::after { opacity: 1; }
+  .dock-spacer { flex: 1; }
+
+  /* ============ 内容区 ============ */
+  .content { flex: 1; overflow-y: auto; position: relative; }
+  .module { padding: 24px 28px; max-width: 1100px; }
+  .mod-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .mod-title { font-size: 22px; font-weight: 700; }
+  .spacer { flex: 1; }
+
+  .empty { height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); text-align: center; }
+  .empty svg { width: 76px; height: 76px; opacity: .35; }
+  .empty h2 { margin: 0; font-size: 26px; color: var(--text); }
+  .empty p { margin: 0; font-size: 14px; }
+
+  .btn {
+    border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+    padding: 8px 14px; border-radius: 9px; cursor: pointer; font-size: 13px; transition: .14s; font-family: inherit;
+  }
+  .btn:hover { border-color: var(--border2); background: var(--panel3); }
+  .btn.primary { background: var(--accent); color: var(--accent-inv); border-color: var(--accent); font-weight: 600; }
+  .btn.primary:hover { opacity: .85; }
+  .btn.ghost { background: transparent; }
+  .btn.sm { padding: 6px 11px; font-size: 12.5px; }
+  .btn.danger { border-color: #e5534b; color: #e5534b; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  /* ============ 编辑器(高亮) ============ */
+  .py-editor { position: relative; border: 1px solid var(--border); border-radius: 10px; background: var(--editor-bg); }
+  .py-editor pre.code-hl {
+    position: absolute; inset: 0; margin: 0; padding: 14px 16px; font-family: var(--mono);
+    font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow: hidden; pointer-events: none;
+    color: var(--tk-code); tab-size: 4;
+  }
+  .py-editor textarea.code-input {
+    position: relative; display: block; width: 100%; min-height: 180px; resize: vertical; margin: 0;
+    padding: 14px 16px; border: none; outline: none; background: transparent; font-family: var(--mono);
+    font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: transparent;
+    -webkit-text-fill-color: transparent; caret-color: var(--text); overflow: auto; tab-size: 4;
+  }
+  .tk-comment { color: var(--tk-comment); } .tk-string { color: var(--tk-string); }
+  .tk-keyword { color: var(--tk-keyword); } .tk-builtin { color: var(--tk-builtin); } .tk-number { color: var(--tk-number); }
+
+  .out { margin-top: 14px; background: var(--editor-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; min-height: 40px; font-family: var(--mono); font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+  .out:empty::before { content: "运行结果将显示在这里"; color: var(--muted); }
+  .out .o-std { color: var(--text); } .out .o-result { color: var(--tk-code); } .out .o-err { color: #e5534b; }
+
+  /* ============ Windows Terminal(固定黑色,不受主题影响) ============ */
+  .wt { border: 1px solid #2a2a2a; border-radius: 12px; overflow: hidden; background: #0c0c0c; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+  .wt-tabs { display: flex; align-items: center; gap: 4px; padding: 0 10px; height: 40px; background: #181818; border-bottom: 1px solid #2a2a2a; overflow-x: auto; }
+  .wt-tab { display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 12px; border-radius: 8px 8px 0 0; background: #1f1f1f; border: 1px solid #2a2a2a; border-bottom: none; font-size: 13px; color: #f0f0f0; min-width: 160px; cursor: default; }
+  .wt-tab svg { width: 15px; height: 15px; color: #8fb7ff; }
+  .wt-tab.active { background: #0c0c0c; border-bottom: 2px solid #ffffff; }
+  .wt-tab-close { margin-left: auto; color: #8a8a8a; font-size: 14px; cursor: pointer; padding: 0 2px; }
+  .wt-tab-close:hover { color: #fff; }
+  .wt-tab-add { color: #8a8a8a; font-size: 18px; cursor: pointer; padding: 0 8px; }
+  .wt-tab-add:hover { color: #fff; }
+  .wt-win { margin-left: auto; display: flex; gap: 10px; padding: 0 6px; }
+  .wt-win span { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #333; }
+  .wt-win .wt-dot-close { background: #e5534b; border-color: #e5534b; }
+  .wt-win .wt-dot-min { background: #f0b429; border-color: #f0b429; }
+  .wt-win .wt-dot-max { background: #23a55a; border-color: #23a55a; }
+  .wt-body { display: flex; flex-direction: column; }
+  .wt-inputbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #181818; border-bottom: 1px solid #2a2a2a; }
+  .wt-prompt { color: #6cb2ff; font-family: var(--mono); font-size: 14px; }
+  .wt-inputbar input { flex: 1; background: transparent; border: none; outline: none; color: #f0f0f0; font-family: var(--mono); font-size: 14px; caret-color: #6cb2ff; }
+  .wt-output { flex: 1; min-height: 340px; max-height: 52vh; overflow-y: auto; padding: 14px 16px; font-family: var(--mono); font-size: 14px; line-height: 1.55; color: #d0d0d0; }
+  .t-line { white-space: pre-wrap; word-break: break-word; }
+  .t-line.prompt { color: #6cb2ff; } .t-line.out { color: #d0d0d0; } .t-line.result { color: #4cc38a; }
+  .t-line.err { color: #e5534b; } .t-line.sys { color: #8a8a8a; font-style: italic; }
+  .wt-statusbar { display: flex; align-items: center; gap: 14px; padding: 6px 14px; background: #181818; border-top: 1px solid #2a2a2a; font-size: 11.5px; color: #8a8a8a; font-family: var(--mono); }
+
+  /* ============ 教程 ============ */
+  .learn-layout { display: grid; grid-template-columns: 280px 1fr; gap: 18px; align-items: start; }
+  .sidebar { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; position: sticky; top: 0; max-height: calc(100vh - 60px); overflow-y: auto; }
+  .sidebar .progress { padding: 13px 15px; border-bottom: 1px solid var(--border); }
+  .sidebar .progress .label { font-size: 12px; color: var(--muted); }
+  .sidebar .progress .bar { height: 6px; background: var(--panel3); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .sidebar .progress .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: .3s; }
+  .chapter { border-bottom: 1px solid var(--border); } .chapter:last-child { border-bottom: none; }
+  .chapter-title { padding: 12px 15px; cursor: pointer; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; user-select: none; }
+  .chapter-title:hover { background: var(--hover); }
+  .chapter-title .arrow { transition: .2s; color: var(--muted); font-size: 10px; }
+  .chapter.closed .arrow { transform: rotate(-90deg); } .chapter.closed .chapter-body { display: none; }
+  .lesson { display: flex; align-items: center; gap: 8px; padding: 8px 15px 8px 28px; cursor: pointer; font-size: 13px; color: var(--muted); }
+  .lesson:hover { background: var(--hover); color: var(--text); }
+  .lesson.active { background: var(--panel2); color: var(--text); border-left: 3px solid var(--accent); padding-left: 25px; }
+  .lesson .mark.done { color: #23a55a; } .lesson .idx { color: var(--muted); font-family: var(--mono); font-size: 11px; width: 20px; }
+  .learn-main { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; min-width: 0; }
+  .lesson-title { font-size: 22px; margin: 0 0 4px; } .lesson-sub { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  .intro { color: var(--text); font-size: 14.5px; line-height: 1.85; opacity: .96; }
+  .intro h4 { margin: 18px 0 8px; font-size: 15.5px; } .intro p { margin: 8px 0; } .intro ul { margin: 6px 0; padding-left: 20px; } .intro li { margin: 3px 0; }
+  .intro code { background: var(--panel3); padding: 1px 6px; border-radius: 6px; font-family: var(--mono); font-size: 12.5px; color: var(--tk-builtin); }
+  .intro .tip { background: var(--panel3); border: 1px solid var(--border2); border-radius: 9px; padding: 9px 13px; margin: 12px 0; color: var(--muted); font-size: 13px; }
+  .editor-label { font-family: var(--mono); font-size: 12px; color: var(--muted); margin: 18px 0 8px; }
+  .run-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  .nav-lessons { display: flex; justify-content: space-between; gap: 10px; margin-top: 20px; }
+
+  /* ============ 项目 ============ */
+  .proj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+  .proj-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; cursor: pointer; transition: .16s; }
+  .proj-card:hover { border-color: var(--border2); transform: translateY(-3px); }
+  .proj-card .p-icon { width: 42px; height: 42px; border-radius: 10px; background: var(--panel3); display: flex; align-items: center; justify-content: center; color: var(--accent); }
+  .proj-card .p-icon svg { width: 24px; height: 24px; }
+  .proj-card .p-icon img { width: 30px; height: 30px; object-fit: contain; border-radius: 6px; }
+  .proj-card h3 { margin: 12px 0 6px; font-size: 16px; }
+  .proj-card .p-preview { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 44px; overflow: hidden; }
+  .proj-card .p-date { color: var(--muted); font-size: 11px; margin-top: 10px; }
+  .proj-detail .p-actions { display: flex; gap: 10px; margin: 14px 0; }
+  .empty-sm { text-align: center; color: var(--muted); padding: 60px 0; }
+  .empty-sm svg { width: 54px; height: 54px; opacity: .35; margin-bottom: 8px; }
+
+  /* ============ 库管理 ============ */
+  .lib-status { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+  .lib-status .bar { flex: 1; height: 6px; background: var(--panel3); border-radius: 4px; overflow: hidden; }
+  .lib-status .bar i { display: block; height: 100%; background: var(--accent); transition: .3s; }
+  .lib-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .lib-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; display: flex; gap: 12px; align-items: flex-start; }
+  .lib-card .l-icon { width: 44px; height: 44px; border-radius: 10px; background: var(--panel3); display: flex; align-items: center; justify-content: center; color: var(--accent); flex: none; }
+  .lib-card .l-icon svg { width: 24px; height: 24px; }
+  .lib-card .l-icon img { width: 30px; height: 30px; object-fit: contain; border-radius: 6px; }
+  .lib-card .l-body { flex: 1; min-width: 0; }
+  .lib-card .l-name { font-weight: 700; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+  .lib-card .l-badge { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border2); color: var(--muted); }
+  .lib-card .l-note { color: var(--muted); font-size: 12.5px; margin-top: 4px; word-break: break-all; }
+  .lib-card .l-actions { display: flex; gap: 6px; margin-top: 10px; }
+
+  /* ============ 一键生成 ============ */
+  .gen-input-row { display: flex; gap: 10px; margin: 14px 0 4px; }
+  .gen-input-row input { flex: 1; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; color: var(--text); padding: 12px 14px; font-size: 14px; outline: none; font-family: inherit; }
+  .gen-input-row input:focus { border-color: var(--border2); }
+  .gen-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .gen-tag { border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; font-size: 12px; color: var(--muted); cursor: pointer; background: var(--panel); }
+  .gen-tag:hover { border-color: var(--border2); color: var(--text); }
+
+  /* ============ 设置 ============ */
+  .set-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; }
+  .set-card h3 { margin: 0 0 14px; font-size: 16px; }
+  .radio-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .radio-chip { border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; cursor: pointer; font-size: 13.5px; display: flex; gap: 8px; align-items: center; }
+  .radio-chip:hover { border-color: var(--border2); }
+  .radio-chip.on { border-color: var(--accent); background: var(--panel2); }
+  .icon-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .icon-cell { display: flex; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .icon-cell .preview { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: var(--panel3); color: var(--accent); }
+  .icon-cell .preview svg { width: 22px; height: 22px; }
+  .icon-cell .preview img { width: 26px; height: 26px; object-fit: contain; }
+  .icon-cell .nm { flex: 1; font-size: 13.5px; }
+
+  /* ============ 速查 ============ */
+  .cheat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .cheat-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .cheat-card h3 { margin: 0 0 10px; font-size: 15px; }
+  .cheat-card pre { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; color: var(--text); }
+
+  /* ============ Modal ============ */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 20px; }
+  .modal { background: var(--panel); border: 1px solid var(--border2); border-radius: 14px; width: 560px; max-width: 100%; max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 24px 70px var(--shadow); }
+  .modal-head { display: flex; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .modal-head span { font-size: 16px; font-weight: 700; flex: 1; }
+  .modal-head button { background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; }
+  .modal-body { padding: 18px 20px; overflow-y: auto; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .field input[type="text"], .field textarea { width: 100%; background: var(--editor-bg); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 9px 12px; font-size: 14px; outline: none; font-family: inherit; }
+  .field textarea { font-family: var(--mono); resize: vertical; min-height: 120px; }
+  .field input:focus, .field textarea:focus { border-color: var(--border2); }
+
+  .toast { position: fixed; bottom: 24px; right: 24px; background: var(--panel3); border: 1px solid var(--border2); border-radius: 10px; padding: 12px 18px; font-size: 13.5px; box-shadow: 0 10px 30px var(--shadow); z-index: 200; animation: toast-in .2s ease; max-width: 320px; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+  @media (max-width: 860px) {
+    .learn-layout { grid-template-columns: 1fr; } .sidebar { position: static; max-height: 300px; } .module { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="dock" id="dock"></nav>
+
+  <main class="content" id="content">
+    <div class="empty" id="empty-state">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+      <h2>这里啥都木有</h2>
+      <p>点击左边的 Dock 图标,开始写代码或学习吧</p>
+    </div>
+
+    <!-- 终端 -->
+    <section id="mod-terminal" class="module hidden">
+      <div class="mod-head">
+        <div class="mod-title">终端</div>
+        <div class="spacer"></div>
+        <button class="btn sm" id="term-save">保存项目</button>
+        <button class="btn sm ghost" id="term-clear">清屏</button>
+      </div>
+      <div class="wt">
+        <div class="wt-tabs">
+          <div class="wt-tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span>Python 终端</span><span class="wt-tab-close" title="关闭">×</span></div>
+          <div class="wt-tab-add" title="新建标签">+</div>
+          <div class="wt-win"><span class="wt-dot-min"></span><span class="wt-dot-max"></span><span class="wt-dot-close"></span></div>
+        </div>
+        <div class="wt-body">
+          <div class="wt-inputbar"><span class="wt-prompt" id="term-prompt">❯</span><input id="term-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="在这里输入代码,Enter 运行;多行块用空行结束" /></div>
+          <div class="wt-output" id="term-output"></div>
+        </div>
+        <div class="wt-statusbar"><span>Python 3.11 · Pyodide</span><span class="spacer"></span><span id="term-status">加载中…</span></div>
+      </div>
+    </section>
+
+    <!-- 教程 -->
+    <section id="mod-courses" class="module hidden">
+      <div class="mod-head"><div class="mod-title">教学中心</div><div class="spacer"></div><button class="btn sm ghost" id="btn-reset-progress">重置进度</button></div>
+      <div class="learn-layout">
+        <aside class="sidebar" id="sidebar"></aside>
+        <main class="learn-main">
+          <div class="lesson-title" id="lesson-title"></div>
+          <div class="lesson-sub" id="lesson-sub"></div>
+          <div class="intro" id="lesson-intro"></div>
+          <div class="editor-label">代码练习区(绿=代码 黄=注释)</div>
+          <div class="py-editor" id="lesson-editor"><textarea class="code-input" id="lesson-code" spellcheck="false"></textarea></div>
+          <div class="run-row">
+            <button class="btn primary" id="btn-run">运行代码</button>
+            <button class="btn ghost" id="btn-reset">重置示例</button>
+            <button class="btn ghost" id="btn-done">标记完成</button>
+            <span style="color:var(--muted);font-size:12px;margin-left:auto">Ctrl/Cmd + Enter 运行</span>
+          </div>
+          <div class="out" id="lesson-output"></div>
+          <div class="nav-lessons">
+            <button class="btn" id="btn-prev">上一课</button>
+            <button class="btn" id="btn-next">下一课</button>
+          </div>
+        </main>
+      </div>
+    </section>
+
+    <!-- 项目 -->
+    <section id="mod-projects" class="module hidden">
+      <div class="mod-head"><div class="mod-title">我的项目</div><div class="spacer"></div><button class="btn primary sm" id="proj-new">新建项目</button></div>
+      <div id="proj-list-view"></div>
+      <div id="proj-detail-view" class="proj-detail hidden"></div>
+    </section>
+
+    <!-- 库管理 -->
+    <section id="mod-libraries" class="module hidden">
+      <div class="mod-head"><div class="mod-title">库管理</div><div class="spacer"></div><button class="btn primary sm" id="lib-import">库导入</button></div>
+      <div class="lib-status" id="lib-status"></div>
+      <div class="editor-label" style="margin-top:0">已导入的库(可写名称 / 备注 / 图标)</div>
+      <div class="lib-list" id="lib-list"></div>
+    </section>
+
+    <!-- 速查 -->
+    <section id="mod-cheatsheet" class="module hidden">
+      <div class="mod-head"><div class="mod-title">代码速查</div></div>
+      <div class="cheat-grid">
+        <div class="cheat-card"><h3>数据类型与转换</h3><pre>int("10")   → 10
+float("3.5")→ 3.5
+str(100)    → "100"
+list("abc") → ['a','b','c']
+type(x)     → 查看类型</pre></div>
+        <div class="cheat-card"><h3>常用内置函数</h3><pre>len(x)   长度   sum(x) 求和
+max / min 最值   abs(x) 绝对值
+round(x,2) 保留2位
+sorted(x)  排序  range(n) 序列</pre></div>
+        <div class="cheat-card"><h3>列表 / 字典</h3><pre>lst.append(x)  末尾加
+lst.insert(i,x) 插入
+lst.pop()      删末尾
+d.get(k,默认)   安全取值
+d.keys() d.values() d.items()</pre></div>
+        <div class="cheat-card"><h3>字符串</h3><pre>s.upper() s.lower() 大小写
+s.strip()  去空白
+s.split()  切分
+f"{变量:.2f}" 格式化</pre></div>
+        <div class="cheat-card"><h3>流程控制</h3><pre>if 条件:  elif 条件:  else:
+while 条件:   for x in 序列:
+break 跳出   continue 跳过本次
+推导式 [x for x in lst if 条件]</pre></div>
+        <div class="cheat-card"><h3>常用模块</h3><pre>import math, random, datetime
+import json, os, re
+random.randint(1,100) 随机整数
+json.dumps(obj) 转 JSON</pre></div>
+      </div>
+    </section>
+
+    <!-- 一键生成 -->
+    <section id="mod-generate" class="module hidden">
+      <div class="mod-head"><div class="mod-title">一键生成</div></div>
+      <p class="muted">描述你要做什么(例如「输出九九乘法表」「判断一个数是不是素数」),自动生成 Python 代码,一键拷贝。</p>
+      <div class="gen-input-row">
+        <input id="gen-query" placeholder="输入需求,例如:输出一个斐波那契数列" />
+        <button class="btn primary" id="gen-btn">生成</button>
+      </div>
+      <div class="gen-tags" id="gen-tags"></div>
+      <div class="editor-label">生成的代码(绿=代码 黄=注释)</div>
+      <div class="py-editor" id="gen-editor"><textarea class="code-input" id="gen-code" spellcheck="false"></textarea></div>
+      <div class="run-row">
+        <button class="btn primary" id="gen-run">运行</button>
+        <button class="btn" id="gen-copy">快速拷贝</button>
+      </div>
+      <div class="out" id="gen-output"></div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="mod-settings" class="module hidden">
+      <div class="mod-head"><div class="mod-title">设置</div></div>
+      <div class="set-card">
+        <h3>外观主题</h3>
+        <div class="radio-row" id="theme-row">
+          <div class="radio-chip" data-theme="system">跟随系统</div>
+          <div class="radio-chip" data-theme="light">浅色(白)</div>
+          <div class="radio-chip" data-theme="dark">深色(黑)</div>
+        </div>
+      </div>
+      <div class="set-card">
+        <h3>Dock 图标</h3>
+        <p class="muted" style="margin-top:-6px">为 Dock 上的每个功能上传自定义图标(PNG/JPG,自动缩放)。</p>
+        <div class="icon-row" id="icon-row"></div>
+      </div>
+      <div class="set-card">
+        <h3>数据</h3>
+        <button class="btn danger" id="btn-reset-all">清除所有数据(项目 / 库 / 进度 / 图标)</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-backdrop hidden" id="modal">
+  <div class="modal">
+    <div class="modal-head"><span id="modal-title"></span><button id="modal-close">×</button></div>
+    <div class="modal-body" id="modal-body"></div>
+    <div class="modal-foot" id="modal-foot"></div>
+  </div>
+</div>
+
+<script>
+/* ============ SVG 图标(无 emoji) ============ */
+const S = (inner) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+const ICONS = {
+  terminal: S(`<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>`),
+  courses: S(`<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>`),
+  projects: S(`<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`),
+  libraries: S(`<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>`),
+  cheatsheet: S(`<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>`),
+  generate: S(`<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.7 1.8L21.5 18l-1.8.7L19 20.5l-.7-1.8L16.5 18l1.8-.7z"/>`),
+  settings: S(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>`),
+  code: S(`<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>`),
+  folder: S(`<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`),
+};
+
+/* ============ 主题 ============ */
+function applyTheme() {
+  const pref = localStorage.getItem("py_theme") || "system";
+  const dark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+const systemMQ = window.matchMedia("(prefers-color-scheme: dark)");
+if (systemMQ.addEventListener) systemMQ.addEventListener("change", () => { if ((localStorage.getItem("py_theme") || "system") === "system") applyTheme(); });
+
+/* ============ Pyodide ============ */
+const PYODIDE_INDEX = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
+let pyodide = null, pyodidePromise = null, reprFn = null, checkReplFn = null;
+const stdoutSink = [], stderrSink = [];
+
+function setTermStatus(t) { const el = document.getElementById("term-status"); if (el) el.textContent = t; }
+
+async function loadPyodideInstance() {
+  if (!pyodidePromise) {
+    pyodidePromise = (async () => {
+      setTermStatus("正在加载 Python…");
+      pyodide = await globalThis.loadPyodide({ indexURL: PYODIDE_INDEX });
+      await pyodide.runPythonAsync(`
+import codeop
+def _check_repl(src):
+    try:
+        c = codeop.compile_command(src, symbol='single')
+        return 'complete' if c is not None else 'incomplete'
+    except (SyntaxError, OverflowError, ValueError):
+        return 'complete'
+`);
+      reprFn = pyodide.globals.get("repr");
+      checkReplFn = pyodide.globals.get("_check_repl");
+      pyodide.setStdout({ batched: (s) => stdoutSink.push(s) });
+      pyodide.setStderr({ batched: (s) => stderrSink.push(s) });
+      pyodide.setStdin({ stdin: () => { const v = window.prompt("程序调用 input(),请输入:"); return v === null ? "" : v; } });
+      setTermStatus("就绪");
+      autoInstallDefaults();
+      return pyodide;
+    })();
+  }
+  return pyodidePromise;
+}
+
+async function runCode(code) {
+  await loadPyodideInstance();
+  stdoutSink.length = 0; stderrSink.length = 0;
+  let resultRepr = null, errorStr = null;
+  try {
+    const result = await pyodide.runPythonAsync(code);
+    if (result !== undefined && result !== null) {
+      try { resultRepr = String(reprFn(result)); } catch (e) {}
+      if (result && typeof result.destroy === "function") result.destroy();
+    }
+  } catch (e) { errorStr = String(e && e.message ? e.message : e); }
+  await new Promise((r) => setTimeout(r, 0));
+  return { stdout: stdoutSink.join(""), stderr: stderrSink.join(""), result: resultRepr, error: errorStr };
+}
+
+/* ============ Dock ============ */
+const MODULES = [
+  { id: "terminal", label: "终端" },
+  { id: "courses", label: "教程" },
+  { id: "projects", label: "项目" },
+  { id: "libraries", label: "库管理" },
+  { id: "cheatsheet", label: "代码速查" },
+  { id: "generate", label: "一键生成" },
+  { id: "settings", label: "设置" },
+];
+let activeModule = null;
+
+function getDockIcons() { try { return JSON.parse(localStorage.getItem("py_dock_icons") || "{}"); } catch (e) { return {}; } }
+function setDockIcons(m) { try { localStorage.setItem("py_dock_icons", JSON.stringify(m)); } catch (e) {} }
+
+function renderDock() {
+  const dock = document.getElementById("dock");
+  const icons = getDockIcons();
+  let html = `<div class="dock-logo" title="回到空状态" onclick="goEmpty()">${ICONS.code}</div>`;
+  MODULES.forEach((m) => {
+    const custom = icons[m.id];
+    const inner = custom ? `<img src="${custom}" alt="" />` : ICONS[m.id];
+    html += `<button class="dock-item${activeModule === m.id ? " active" : ""}" data-id="${m.id}" data-label="${m.label}">${inner}</button>`;
+  });
+  dock.innerHTML = html;
+  dock.querySelectorAll(".dock-item").forEach((el) => el.addEventListener("click", () => showModule(el.dataset.id)));
+}
+
+function goEmpty() {
+  activeModule = null;
+  document.getElementById("empty-state").classList.remove("hidden");
+  MODULES.forEach((m) => document.getElementById("mod-" + m.id).classList.add("hidden"));
+  renderDock();
+}
+function showModule(id) {
+  activeModule = id;
+  document.getElementById("empty-state").classList.add("hidden");
+  MODULES.forEach((m) => document.getElementById("mod-" + m.id).classList.toggle("hidden", m.id !== id));
+  renderDock();
+  if (id === "terminal") focusTerminal();
+  if (id === "courses") initCourses();
+  if (id === "projects") renderProjects();
+  if (id === "libraries") renderLibraries();
+  if (id === "generate") initGenerate();
+  if (id === "settings") renderSettings();
+}
+
+/* ============ 语法高亮 + 编辑器 ============ */
+const KEYWORDS = new Set("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(" "));
+const BUILTINS = new Set("print len range type int float str bool list dict set tuple input open enumerate zip map filter sorted sum min max abs round isinstance super repr format reversed next iter any all id dir vars help str".split(" "));
+function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+function highlightPython(code) {
+  let out = "", i = 0, n = code.length;
+  while (i < n) {
+    const ch = code[i];
+    if (code.startsWith('"""', i) || code.startsWith("'''", i)) {
+      const q = code.slice(i, i + 3);
+      let j = code.indexOf(q, i + 3); j = j === -1 ? n : j + 3;
+      out += `<span class="tk-string">${escapeHtml(code.slice(i, j))}</span>`; i = j; continue;
+    }
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < n) { if (code[j] === "\\") { j += 2; continue; } if (code[j] === ch) { j++; break; } j++; }
+      if (j > n) j = n;
+      out += `<span class="tk-string">${escapeHtml(code.slice(i, j))}</span>`; i = j; continue;
+    }
+    if (ch === "#") {
+      let j = code.indexOf("\n", i); j = j === -1 ? n : j;
+      out += `<span class="tk-comment">${escapeHtml(code.slice(i, j))}</span>`; i = j; continue;
+    }
+    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(code[i + 1] || ""))) {
+      const m = code.slice(i).match(/^(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/);
+      if (m) { out += `<span class="tk-number">${escapeHtml(m[0])}</span>`; i += m[0].length; continue; }
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i;
+      while (j < n && /[A-Za-z0-9_]/.test(code[j])) j++;
+      const word = code.slice(i, j);
+      let cls = "";
+      if (KEYWORDS.has(word)) cls = "tk-keyword"; else if (BUILTINS.has(word)) cls = "tk-builtin";
+      out += cls ? `<span class="${cls}">${escapeHtml(word)}</span>` : escapeHtml(word);
+      i = j; continue;
+    }
+    out += escapeHtml(ch); i++;
+  }
+  return out;
+}
+
+class PyEditor {
+  constructor(textarea) {
+    this.ta = textarea;
+    this.pre = document.createElement("pre"); this.pre.className = "code-hl"; this.pre.setAttribute("aria-hidden", "true");
+    this.codeEl = document.createElement("code"); this.pre.appendChild(this.codeEl);
+    this.ta.parentNode.insertBefore(this.pre, this.ta);
+    this.ta.addEventListener("input", () => this.refresh());
+    this.ta.addEventListener("scroll", () => { this.pre.scrollTop = this.ta.scrollTop; this.pre.scrollLeft = this.ta.scrollLeft; });
+    this.ta.addEventListener("keydown", (e) => this.onKey(e));
+    this.refresh();
+  }
+  setCode(c) { this.ta.value = c; this.refresh(); }
+  getCode() { return this.ta.value; }
+  refresh() { this.codeEl.innerHTML = highlightPython(this.ta.value) + "\n"; this.pre.scrollTop = this.ta.scrollTop; this.pre.scrollLeft = this.ta.scrollLeft; }
+  onKey(e) { if (e.key === "Tab") { e.preventDefault(); const s = this.ta.selectionStart, en = this.ta.selectionEnd; this.ta.value = this.ta.value.slice(0, s) + "    " + this.ta.value.slice(en); this.ta.selectionStart = this.ta.selectionEnd = s + 4; this.refresh(); } }
+}
+
+/* ============ 终端 ============ */
+const termBuf = [], termHistory = [];
+function termPrint(text, cls) {
+  const out = document.getElementById("term-output");
+  String(text).split("\n").forEach((p) => { const div = document.createElement("div"); div.className = "t-line " + (cls || "out"); div.textContent = p; out.appendChild(div); });
+  out.scrollTop = out.scrollHeight;
+}
+function setPrompt(sym) { document.getElementById("term-prompt").textContent = sym; }
+async function runTerminalBuffer() {
+  const code = termBuf.join("\n"); termBuf.length = 0;
+  if (!code.trim()) return;
+  termHistory.push(code);
+  const r = await runCode(code);
+  if (r.stdout) termPrint(r.stdout, "out");
+  if (r.result) termPrint(r.result, "result");
+  if (r.stderr) termPrint(r.stderr, "err");
+  if (r.error) termPrint(r.error, "err");
+  setPrompt("❯");
+}
+async function submitTerminalLine() {
+  const input = document.getElementById("term-input");
+  const line = input.value; input.value = "";
+  if (line.trim() === "") { if (termBuf.length) await runTerminalBuffer(); return; }
+  termBuf.push(line);
+  termPrint((termBuf.length > 1 ? "... " : "❯ ") + line, "prompt");
+  const state = String(checkReplFn(termBuf.join("\n")));
+  if (state === "incomplete") setPrompt("..."); else await runTerminalBuffer();
+}
+async function focusTerminal() {
+  await loadPyodideInstance();
+  const out = document.getElementById("term-output");
+  if (!out.hasChildNodes()) {
+    termPrint("Python 3.11 (Pyodide) 交互式终端 — 仿 Windows Terminal", "sys");
+    termPrint("在上方输入框输入代码,按 Enter 运行;多行代码块(if / for / def)用空行结束。", "sys");
+    termPrint("试试输入:print('你好, Python')", "sys");
+  }
+  document.getElementById("term-input").focus();
+}
+
+/* ============ 项目 ============ */
+function getProjects() { try { return JSON.parse(localStorage.getItem("py_projects") || "[]"); } catch (e) { return []; } }
+function setProjects(p) { try { localStorage.setItem("py_projects", JSON.stringify(p)); } catch (e) {} }
+
+function renderProjects() {
+  const listView = document.getElementById("proj-list-view");
+  const detailView = document.getElementById("proj-detail-view");
+  detailView.classList.add("hidden"); listView.classList.remove("hidden");
+  const projects = getProjects();
+  if (!projects.length) {
+    listView.innerHTML = `<div class="empty-sm">${ICONS.folder}<p>这里啥都木有 — 去终端写点代码,点「保存项目」就能在这看到。</p></div>`;
+    return;
+  }
+  listView.innerHTML = `<div class="proj-grid">` + projects.map((p, i) => `
+    <div class="proj-card" data-i="${i}">
+      <div class="p-icon">${p.icon ? `<img src="${p.icon}" alt="" />` : ICONS.code}</div>
+      <h3>${escapeHtml(p.name)}</h3>
+      <div class="p-preview">${escapeHtml((p.code || "").slice(0, 80))}</div>
+      <div class="p-date">${escapeHtml(p.date || "")}</div>
+    </div>`).join("") + `</div>`;
+  listView.querySelectorAll(".proj-card").forEach((el) => el.addEventListener("click", () => openProject(parseInt(el.dataset.i, 10))));
+}
+
+function openProject(idx) {
+  const projects = getProjects(); const p = projects[idx]; if (!p) return;
+  document.getElementById("proj-list-view").classList.add("hidden");
+  const detail = document.getElementById("proj-detail-view");
+  detail.classList.remove("hidden");
+  detail.innerHTML = `
+    <div class="mod-head" style="margin-bottom:6px">
+      <div class="p-icon" style="width:34px;height:34px">${p.icon ? `<img src="${p.icon}" alt="" />` : ICONS.code}</div>
+      <div class="mod-title">${escapeHtml(p.name)}</div>
+      <div class="spacer"></div>
+      <button class="btn ghost sm" id="p-back">返回列表</button>
+    </div>
+    <div class="editor-label">代码(绿=代码 黄=注释)</div>
+    <div class="py-editor" id="proj-editor"><textarea class="code-input" id="proj-code" spellcheck="false"></textarea></div>
+    <div class="p-actions">
+      <button class="btn primary" id="p-run">运行</button>
+      <button class="btn" id="p-save">保存修改</button>
+      <button class="btn danger" id="p-delete">删除项目</button>
+    </div>
+    <div class="out" id="proj-output"></div>`;
+  const editor = new PyEditor(document.getElementById("proj-code"));
+  editor.setCode(p.code || "");
+  document.getElementById("p-back").addEventListener("click", renderProjects);
+  document.getElementById("p-run").addEventListener("click", async () => renderOutput(document.getElementById("proj-output"), await runCode(editor.getCode())));
+  document.getElementById("p-save").addEventListener("click", () => { projects[idx].code = editor.getCode(); setProjects(projects); toast("已保存修改"); });
+  document.getElementById("p-delete").addEventListener("click", () => { if (confirm("确定删除这个项目吗?")) { projects.splice(idx, 1); setProjects(projects); renderProjects(); } });
+}
+
+function renderOutput(el, r) {
+  let html = "";
+  if (r.stdout) html += `<div class="o-std">${escapeHtml(r.stdout)}</div>`;
+  if (r.result) html += `<div class="o-result">${escapeHtml(r.result)}</div>`;
+  if (r.stderr) html += `<div class="o-err">${escapeHtml(r.stderr)}</div>`;
+  if (r.error) html += `<div class="o-err">${escapeHtml(r.error)}</div>`;
+  el.innerHTML = html;
+}
+
+function openSaveProjectModal() {
+  const code = termHistory.join("\n\n");
+  if (!code.trim()) { toast("先在终端里运行一点代码,再保存"); return; }
+  let iconData = null;
+  openModal("保存项目", `
+    <div class="field"><label>项目名称</label><input type="text" id="sp-name" value="我的项目 ${new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}" /></div>
+    <div class="field"><label>项目图标(可选)</label><input type="file" id="sp-icon" accept="image/*" /></div>
+    <div class="field"><label>代码(可编辑)</label><textarea id="sp-code">${escapeHtml(code)}</textarea></div>`,
+    (close) => {
+      const name = document.getElementById("sp-name").value.trim() || "未命名项目";
+      const newCode = document.getElementById("sp-code").value;
+      const iconFile = document.getElementById("sp-icon").files[0];
+      const doSave = (icon) => {
+        const projects = getProjects();
+        projects.push({ name, code: newCode, icon: icon || null, date: new Date().toLocaleString("zh-CN") });
+        setProjects(projects); toast("已保存到「项目」"); close();
+      };
+      if (iconFile) fileToIcon(iconFile, 64).then((d) => doSave(d)).catch(() => doSave(null));
+      else doSave(null);
+    });
+}
+
+function openNewProjectModal() {
+  let iconData = null;
+  openModal("新建项目", `
+    <div class="field"><label>项目名称</label><input type="text" id="np-name" value="新项目" /></div>
+    <div class="field"><label>项目图标(可选)</label><input type="file" id="np-icon" accept="image/*" /></div>
+    <div class="field"><label>代码</label><textarea id="np-code"># 在这里写你的代码
+print("Hello, Python")</textarea></div>`,
+    (close) => {
+      const name = document.getElementById("np-name").value.trim() || "未命名项目";
+      const code = document.getElementById("np-code").value;
+      const f = document.getElementById("np-icon").files[0];
+      const doSave = (icon) => {
+        const projects = getProjects();
+        projects.push({ name, code, icon: icon || null, date: new Date().toLocaleString("zh-CN") });
+        setProjects(projects); toast("项目已创建"); close(); renderProjects();
+      };
+      if (f) fileToIcon(f, 64).then((d) => doSave(d)).catch(() => doSave(null));
+      else doSave(null);
+    });
+}
+
+/* ============ 库管理 ============ */
+const DEFAULT_PKGS = ["numpy","pandas","matplotlib","scipy","scikit-learn","sympy","requests","beautifulsoup4","pillow","opencv-python","pyyaml","networkx","cryptography","regex"];
+const autoInstall = { state: "idle", done: 0, total: DEFAULT_PKGS.length };
+
+function autoInstallDefaults() {
+  if (autoInstall.state !== "idle") return;
+  autoInstall.state = "running";
+  (async () => {
+    for (const name of DEFAULT_PKGS) {
+      try { await pyodide.loadPackage(name); } catch (e) {}
+      autoInstall.done++;
+      if (activeModule === "libraries") renderLibraries();
+    }
+    autoInstall.state = "done";
+    if (activeModule === "libraries") renderLibraries();
+  })();
+}
+function getLibs() { try { return JSON.parse(localStorage.getItem("py_libs") || "[]"); } catch (e) { return []; } }
+function setLibs(a) { try { localStorage.setItem("py_libs", JSON.stringify(a)); } catch (e) {} }
+
+function renderLibraries() {
+  const status = document.getElementById("lib-status");
+  const done = autoInstall.done, total = autoInstall.total;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const stateText = autoInstall.state === "done" ? "默认库已全部安装" : autoInstall.state === "running" ? `正在后台安装默认库 ${done}/${total}` : "默认库将在加载后自动安装";
+  status.innerHTML = `
+    <div style="font-weight:700">内置默认库</div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="muted" style="white-space:nowrap">${stateText}</div>`;
+
+  const libs = getLibs();
+  const list = document.getElementById("lib-list");
+  if (!libs.length) {
+    list.innerHTML = `<div class="empty-sm" style="grid-column:1/-1">${ICONS.libraries}<p>这里啥都木有 — 点右上角「库导入」导入你的库。</p></div>`;
+    return;
+  }
+  list.innerHTML = libs.map((l, i) => `
+    <div class="lib-card">
+      <div class="l-icon">${l.icon ? `<img src="${l.icon}" alt="" />` : ICONS.libraries}</div>
+      <div class="l-body">
+        <div class="l-name">${escapeHtml(l.name)} <span class="l-badge">${l.type === "pkg" ? "包" : "文件"}</span></div>
+        <div class="l-note">${escapeHtml(l.note || "无备注")}</div>
+        <div class="l-actions">
+          <button class="btn sm" data-act="edit" data-i="${i}">编辑</button>
+          ${l.type === "pkg" ? `<button class="btn sm primary" data-act="install" data-i="${i}">安装</button>` : `<button class="btn sm" data-act="view" data-i="${i}">查看代码</button>`}
+          <button class="btn sm danger" data-act="del" data-i="${i}">删除</button>
+        </div>
+      </div>
+    </div>`).join("");
+
+  list.querySelectorAll("[data-act]").forEach((btn) => {
+    const i = parseInt(btn.dataset.i, 10); const act = btn.dataset.act;
+    if (act === "edit") openEditLibraryModal(i);
+    else if (act === "del") { if (confirm("删除这个库?")) { const a = getLibs(); a.splice(i, 1); setLibs(a); renderLibraries(); } }
+    else if (act === "install") { installPackage(getLibs()[i].pkgName); }
+    else if (act === "view") viewLibrary(getLibs()[i]);
+  });
+}
+
+async function installPackage(name) {
+  await loadPyodideInstance();
+  try { await pyodide.loadPackage(name); toast(`已安装 ${name}`); }
+  catch (e) { try { await pyodide.loadPackage("micropip"); const pip = pyodide.pyimport("micropip"); await pip.install(name); toast(`已安装 ${name}`); } catch (e2) { toast(`安装失败:${name}`, true); } }
+}
+
+function openImportLibraryModal() {
+  let mode = "file", importedCode = "", iconData = null;
+  openModal("库导入", `
+    <div class="radio-row" id="imp-mode" style="margin-bottom:14px">
+      <div class="radio-chip on" data-mode="file">上传 .py 文件</div>
+      <div class="radio-chip" data-mode="pkg">输入包名(pip)</div>
+    </div>
+    <div class="field"><label>名称</label><input type="text" id="imp-name" placeholder="库的名字" /></div>
+    <div class="field"><label>备注</label><input type="text" id="imp-note" placeholder="一句话说明用途" /></div>
+    <div class="field"><label>图标(可选)</label><input type="file" id="imp-icon" accept="image/*" /></div>
+    <div class="field" id="imp-file-wrap"><label>选择 .py 文件</label><input type="file" id="imp-file" accept=".py,text/x-python,text/plain" /></div>
+    <div class="field hidden" id="imp-pkg-wrap"><label>包名</label><input type="text" id="imp-pkg" placeholder="例如:requests / numpy" /></div>`,
+    (close) => {
+      const name = document.getElementById("imp-name").value.trim() || "未命名库";
+      const note = document.getElementById("imp-note").value.trim();
+      const pkgName = mode === "pkg" ? document.getElementById("imp-pkg").value.trim() : null;
+      const doSave = (icon) => {
+        const libs = getLibs();
+        libs.push({ id: Date.now(), name, note, icon: icon || null, type: mode, pkgName, code: mode === "file" ? importedCode : null });
+        setLibs(libs);
+        if (mode === "pkg" && pkgName) installPackage(pkgName);
+        toast("已导入库"); close(); renderLibraries();
+      };
+      const iconFile = document.getElementById("imp-icon").files[0];
+      if (iconFile) fileToIcon(iconFile, 64).then((d) => doSave(d)).catch(() => doSave(null));
+      else doSave(null);
+    });
+  // 绑定模式切换与文件自动命名
+  document.querySelectorAll("#imp-mode .radio-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      mode = chip.dataset.mode;
+      document.querySelectorAll("#imp-mode .radio-chip").forEach((c) => c.classList.toggle("on", c === chip));
+      document.getElementById("imp-file-wrap").classList.toggle("hidden", mode !== "file");
+      document.getElementById("imp-pkg-wrap").classList.toggle("hidden", mode !== "pkg");
+    });
+  });
+  document.getElementById("imp-file").addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    if (f) {
+      document.getElementById("imp-name").value = f.name.replace(/\.py$/i, "");
+      const reader = new FileReader();
+      reader.onload = () => { importedCode = reader.result; };
+      reader.readAsText(f);
+    }
+  });
+  document.getElementById("imp-pkg").addEventListener("input", (e) => {
+    if (mode === "pkg" && !document.getElementById("imp-name").dataset.touched) document.getElementById("imp-name").value = e.target.value;
+  });
+}
+
+function openEditLibraryModal(idx) {
+  const lib = getLibs()[idx];
+  if (!lib) return;
+  let iconData = lib.icon;
+  openModal("编辑库", `
+    <div class="field"><label>名称</label><input type="text" id="ed-name" value="${escapeHtml(lib.name)}" /></div>
+    <div class="field"><label>备注</label><input type="text" id="ed-note" value="${escapeHtml(lib.note || "")}" /></div>
+    <div class="field"><label>图标(可选)</label><input type="file" id="ed-icon" accept="image/*" /></div>`,
+    (close) => {
+      const name = document.getElementById("ed-name").value.trim() || "未命名库";
+      const note = document.getElementById("ed-note").value.trim();
+      const doSave = (icon) => {
+        const libs = getLibs();
+        libs[idx].name = name; libs[idx].note = note; libs[idx].icon = icon || null;
+        setLibs(libs); toast("已更新"); close(); renderLibraries();
+      };
+      const f = document.getElementById("ed-icon").files[0];
+      if (f) fileToIcon(f, 64).then((d) => doSave(d)).catch(() => doSave(null));
+      else doSave(iconData);
+    });
+}
+
+function viewLibrary(lib) {
+  openModal(`库:${lib.name}`, `
+    <div class="field"><label>代码</label><textarea id="view-code" style="min-height:220px">${escapeHtml(lib.code || "")}</textarea></div>
+    <div class="field"><label>运行结果</label><div class="out" id="view-out"></div></div>`,
+    (close) => close(),
+    [ { label: "拷贝", cls: "", act: () => copyText(document.getElementById("view-code").value) },
+      { label: "运行", cls: "primary", act: async () => renderOutput(document.getElementById("view-out"), await runCode(document.getElementById("view-code").value)) } ]);
+}
+
+/* ============ 一键生成 ============ */
+const GEN_TEMPLATES = [
+  { keys: ["判断素数", "是不是素数", "判断质数"], title: "判断素数", code: `# 判断一个数是不是素数
+n = int(input("输入一个整数:"))
+is_prime = n > 1
+for i in range(2, int(n ** 0.5) + 1):
+    if n % i == 0:
+        is_prime = False
+        break
+print(f"{n} {'是' if is_prime else '不是'}素数")` },
+  { keys: ["素数", "质数"], title: "列出素数", code: `# 输出 2~100 之间的所有素数
+for n in range(2, 101):
+    for i in range(2, int(n ** 0.5) + 1):
+        if n % i == 0:
+            break
+    else:
+        print(n, end=" ")
+print()` },
+  { keys: ["斐波那契", "fibonacci"], title: "斐波那契数列", code: `# 输出斐波那契数列前 20 项
+a, b = 0, 1
+for _ in range(20):
+    print(a, end=" ")
+    a, b = b, a + b
+print()` },
+  { keys: ["阶乘", "factorial"], title: "阶乘", code: `# 计算 n 的阶乘
+def factorial(n):
+    result = 1
+    for i in range(1, n + 1):
+        result *= i
+    return result
+
+print(factorial(10))` },
+  { keys: ["乘法表", "九九", "乘法口诀"], title: "九九乘法表", code: `# 输出九九乘法表
+for i in range(1, 10):
+    for j in range(1, i + 1):
+        print(f"{j}x{i}={i*j}", end="  ")
+    print()` },
+  { keys: ["冒泡", "排序", "sort"], title: "冒泡排序", code: `# 冒泡排序
+def bubble_sort(arr):
+    n = len(arr)
+    for i in range(n):
+        for j in range(n - i - 1):
+            if arr[j] > arr[j + 1]:
+                arr[j], arr[j + 1] = arr[j + 1], arr[j]
+    return arr
+
+print(bubble_sort([5, 2, 9, 1, 7, 3]))` },
+  { keys: ["猜数字", "猜数", "guess"], title: "猜数字游戏", code: `# 猜数字游戏
+import random
+
+target = random.randint(1, 100)
+count = 0
+while True:
+    guess = int(input("猜一个 1~100 的数字:"))
+    count += 1
+    if guess < target:
+        print("太小了")
+    elif guess > target:
+        print("太大了")
+    else:
+        print(f"答对了!猜了 {count} 次")
+        break` },
+  { keys: ["三角形", "金字塔", "星星", "triangle"], title: "打印三角形", code: `# 打印一个三角形
+n = 6
+for i in range(1, n + 1):
+    print(" " * (n - i) + "*" * (2 * i - 1))` },
+  { keys: ["水仙花", "armstrong"], title: "水仙花数", code: `# 找出所有三位水仙花数
+for n in range(100, 1000):
+    a, b, c = n // 100, n // 10 % 10, n % 10
+    if a ** 3 + b ** 3 + c ** 3 == n:
+        print(n)` },
+  { keys: ["奇偶", "偶数", "奇数"], title: "判断奇偶", code: `# 判断一个数是奇数还是偶数
+n = int(input("输入一个整数:"))
+if n % 2 == 0:
+    print(n, "是偶数")
+else:
+    print(n, "是奇数")` },
+  { keys: ["最大值", "最小值", "最大", "最小"], title: "求最大最小值", code: `# 求列表中的最大值和最小值
+nums = [12, 3, 45, 7, 23, 9]
+print("最大值:", max(nums))
+print("最小值:", min(nums))
+print("总和:", sum(nums))` },
+  { keys: ["反转", "倒序", "reverse"], title: "反转字符串", code: `# 反转字符串
+s = input("输入一段文字:")
+print("反转后:", s[::-1])` },
+  { keys: ["词频", "统计单词", "统计次数", "count"], title: "统计词频", code: `# 统计文本中每个单词出现的次数
+from collections import Counter
+
+text = "python is great and python is easy and python is fun"
+counter = Counter(text.split())
+for word, count in counter.most_common():
+    print(f"{word}: {count} 次")` },
+  { keys: ["闰年", "leap"], title: "判断闰年", code: `# 判断一个年份是不是闰年
+year = int(input("输入年份:"))
+if (year % 4 == 0 and year % 100 != 0) or year % 400 == 0:
+    print(year, "是闰年")
+else:
+    print(year, "不是闰年")` },
+  { keys: ["抽奖", "抽签", "随机", "random"], title: "随机抽奖", code: `# 随机抽取一个元素
+import random
+
+names = ["小明", "小红", "小刚", "小美", "小强"]
+winner = random.choice(names)
+print("中奖者:", winner)
+print("随机数:", random.randint(1, 100))` },
+  { keys: ["温度", "摄氏", "华氏", "temp"], title: "温度转换", code: `# 摄氏温度转华氏温度
+celsius = float(input("输入摄氏温度:"))
+fahrenheit = celsius * 9 / 5 + 32
+print(f"{celsius} 摄氏度 = {fahrenheit:.1f} 华氏度")` },
+  { keys: ["密码", "password"], title: "生成密码", code: `# 生成随机密码
+import random, string
+
+chars = string.ascii_letters + string.digits + "!@#$%"
+password = "".join(random.choice(chars) for _ in range(12))
+print("随机密码:", password)` },
+  { keys: ["计算器", "calculator", "运算"], title: "简单计算器", code: `# 简单计算器
+a = float(input("输入第一个数:"))
+op = input("输入运算符(+ - * /):")
+b = float(input("输入第二个数:"))
+
+if op == "+":
+    print(a + b)
+elif op == "-":
+    print(a - b)
+elif op == "*":
+    print(a * b)
+elif op == "/":
+    print(a / b)
+else:
+    print("不支持的运算符")` },
+];
+
+function generateCode(query) {
+  const q = query.toLowerCase();
+  for (const t of GEN_TEMPLATES) {
+    if (t.keys.some((k) => q.includes(k.toLowerCase()))) return t;
+  }
+  return null;
+}
+
+let genEditor = null;
+function initGenerate() {
+  if (!genEditor) genEditor = new PyEditor(document.getElementById("gen-code"));
+  const tags = document.getElementById("gen-tags");
+  if (!tags.hasChildNodes()) {
+    tags.innerHTML = GEN_TEMPLATES.map((t) => `<span class="gen-tag" data-q="${t.keys[0]}">${t.title}</span>`).join("");
+    tags.querySelectorAll(".gen-tag").forEach((el) => {
+      el.addEventListener("click", () => {
+        document.getElementById("gen-query").value = el.dataset.q;
+        doGenerate(el.dataset.q);
+      });
+    });
+  }
+}
+
+function doGenerate(query) {
+  query = query || document.getElementById("gen-query").value;
+  if (!query.trim()) { toast("请先输入要做什么"); return; }
+  const t = generateCode(query);
+  const genTitle = document.querySelector(".gen-input-row");
+  let code, label;
+  if (t) { code = t.code; label = t.title; }
+  else {
+    code = `# 没识别出具体需求,这是一个通用模板
+# 把「你想做什么」写在下面,按需修改
+print("在这里写你的代码")`;
+    label = "通用模板";
+  }
+  genEditor.setCode(code);
+  document.getElementById("gen-output").innerHTML = "";
+  toast(`已生成:${label}`);
+}
+
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text).then(() => toast("已拷贝到剪贴板")).catch(() => fallbackCopy(text));
+  }
+  return fallbackCopy(text);
+}
+function fallbackCopy(text) {
+  return new Promise((resolve) => {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); toast("已拷贝到剪贴板"); } catch (e) { toast("拷贝失败,请手动复制", true); }
+    document.body.removeChild(ta); resolve();
+  });
+}
+
+/* ============ 图标工具 ============ */
+function fileToIcon(file, size) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => { const c = document.createElement("canvas"); c.width = c.height = size; const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, size, size); resolve(c.toDataURL("image/png")); };
+      img.onerror = reject; img.src = reader.result;
+    };
+    reader.onerror = reject; reader.readAsDataURL(file);
+  });
+}
+
+/* ============ 设置 ============ */
+function renderSettings() {
+  const pref = localStorage.getItem("py_theme") || "system";
+  document.querySelectorAll("#theme-row .radio-chip").forEach((chip) => {
+    chip.classList.toggle("on", chip.dataset.theme === pref);
+    chip.onclick = () => { localStorage.setItem("py_theme", chip.dataset.theme); applyTheme(); renderSettings(); };
+  });
+  const icons = getDockIcons();
+  const row = document.getElementById("icon-row");
+  row.innerHTML = MODULES.map((m) => `
+    <div class="icon-cell" data-id="${m.id}">
+      <div class="preview">${icons[m.id] ? `<img src="${icons[m.id]}" />` : ICONS[m.id]}</div>
+      <div class="nm">${m.label}</div>
+      <input type="file" accept="image/*" class="hidden" id="icon-input-${m.id}" />
+      <button class="btn sm" data-act="upload">上传</button>
+      <button class="btn sm ghost" data-act="reset" ${icons[m.id] ? "" : "disabled"}>恢复</button>
+    </div>`).join("");
+  row.querySelectorAll(".icon-cell").forEach((cell) => {
+    const id = cell.dataset.id;
+    cell.querySelector('[data-act="upload"]').addEventListener("click", () => cell.querySelector("input").click());
+    cell.querySelector("input").addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const data = await fileToIcon(f, 64); const all = getDockIcons(); all[id] = data; setDockIcons(all); renderDock(); renderSettings(); toast("图标已更新"); }
+      catch (err) { toast("图片处理失败", true); }
+    });
+    cell.querySelector('[data-act="reset"]').addEventListener("click", () => { const all = getDockIcons(); delete all[id]; setDockIcons(all); renderDock(); renderSettings(); });
+  });
+}
+
+/* ============ 教程 ============ */
+const COURSES = [
+  { id: "ch1", title: "第一章 · 基础入门", lessons: [
+    { id: "1-1", title: "第一个程序:print 与注释",
+      intro: `<p>几乎所有编程语言的第一课,都是让电脑「说一句话」。在 Python 里用 <code>print()</code> 输出内容。</p><h4>要点</h4><ul><li><code>print("...")</code> 把括号里的内容打印到屏幕上。</li><li>字符串用引号包起来:<code>'你好'</code> 和 <code>"你好"</code> 都可以。</li><li><code>#</code> 开头的是<b>注释</b>,电脑会忽略它。</li></ul><div class="tip">绿色是会被执行的代码,黄色是注释。</div>`,
+      code: `# 这是我的第一个 Python 程序
+print("你好,世界!")
+print("我正在学习 Python")
+
+# 注释不会被执行
+# print("这行被注释掉了")` },
+    { id: "1-2", title: "变量与赋值",
+      intro: `<p><b>变量</b>就像贴了名字的盒子,用 <code>=</code> 把值放进去。</p><ul><li><code>name = "小明"</code> 把字符串放进 name。</li><li>变量名不能以数字开头。</li><li>可以重新赋值,旧值被覆盖。</li></ul>`,
+      code: `name = "小明"
+age = 18
+score = 95.5
+
+print(name)
+print(age)
+print(score)
+
+age = 19   # 重新赋值
+print("一年后 age =", age)` },
+    { id: "1-3", title: "数据类型与 input 输入",
+      intro: `<p>四种基础类型:<code>str</code> 字符串、<code>int</code> 整数、<code>float</code> 小数、<code>bool</code> 布尔值。</p><ul><li><code>input("提示")</code> 让用户输入,返回<b>字符串</b>。</li><li><code>int()</code> <code>float()</code> <code>str()</code> 类型转换。</li></ul>`,
+      code: `a = 10
+print(type(a))      # int
+print(type(3.14))   # float
+print(type("abc"))  # str
+
+text = input("请输入一个数字:")
+num = int(text)
+print("它的两倍是", num * 2)` }
+  ]},
+  { id: "ch2", title: "第二章 · 运算符与字符串", lessons: [
+    { id: "2-1", title: "算术、比较与逻辑运算",
+      intro: `<h4>算术</h4><ul><li><code>+ - * /</code> 加减乘除;<code>//</code> 整除、<code>%</code> 取余、<code>**</code> 幂</li></ul><h4>比较</h4><ul><li><code>== != &lt; &gt; &lt;= &gt;=</code> 结果 True/False</li></ul><h4>逻辑</h4><ul><li><code>and</code> 都真才真;<code>or</code> 一边真就真;<code>not</code> 取反</li></ul>`,
+      code: `print(7 + 3)    # 10
+print(7 / 2)    # 3.5
+print(7 // 2)   # 3 整除
+print(7 % 2)    # 1 取余
+print(2 ** 10)  # 1024
+
+print(3 > 2)          # True
+print(True and False) # False` },
+    { id: "2-2", title: "字符串操作",
+      intro: `<ul><li><code>+</code> 拼接,<code>*</code> 重复,<code>len()</code> 长度。</li><li>下标从 0 开始,<code>s[-1]</code> 最后一个。</li><li><code>s[a:b]</code> 切片。</li></ul>`,
+      code: `s = "hello"
+print(s + " world")  # 拼接
+print(s * 3)         # 重复
+print(len(s))        # 5
+
+print(s[0])    # h
+print(s[-1])   # o
+print(s[1:4])  # ell
+print(s.upper())  # HELLO` },
+    { id: "2-3", title: "f-string 格式化",
+      intro: `<p>字符串前加 <code>f</code>,<code>{}</code> 包裹变量即可嵌入。</p>`,
+      code: `name = "小明"
+age = 18
+print(f"我叫{name},今年{age}岁")
+
+price = 99.9
+print(f"打九折后:{price * 0.9:.2f} 元")` }
+  ]},
+  { id: "ch3", title: "第三章 · 流程控制", lessons: [
+    { id: "3-1", title: "if 条件判断",
+      intro: `<p><code>if / elif / else</code> 走不同分支。<b>注意缩进</b>。</p>`,
+      code: `score = 85
+
+if score >= 90:
+    print("优秀")
+elif score >= 60:
+    print("及格")
+else:
+    print("不及格")` },
+    { id: "3-2", title: "while 循环",
+      intro: `<p><code>while</code> 条件为真时反复执行。<code>break</code> 跳出,<code>continue</code> 跳过本次。</p>`,
+      code: `count = 1
+while count <= 5:
+    print("第", count, "次")
+    count += 1
+
+n = 1
+while True:
+    if n % 7 == 0:
+        print("第一个 7 的倍数是", n)
+        break
+    n += 1` },
+    { id: "3-3", title: "for 循环与 range",
+      intro: `<p><code>for</code> 遍历序列。<code>range(n)</code> 生成 0~n-1。</p>`,
+      code: `for i in range(5):
+    print("数字:", i)
+
+for i in range(1, 10):
+    print(f"2 x {i} = {2 * i}")
+
+for ch in "Python":
+    print(ch)` }
+  ]},
+  { id: "ch4", title: "第四章 · 数据结构", lessons: [
+    { id: "4-1", title: "列表 list",
+      intro: `<p>列表用 <code>[]</code>,有序、可修改。</p>`,
+      code: `fruits = ["apple", "banana", "cherry"]
+print(fruits[0])
+fruits.append("orange")
+print(fruits)
+fruits.remove("banana")
+print(fruits)
+
+nums = [3, 1, 4, 1, 5]
+nums.sort()
+print("排序后:", nums)` },
+    { id: "4-2", title: "元组 tuple 与集合 set",
+      intro: `<p>元组 <code>()</code> 不可修改;集合 <code>{}</code> 自动去重。</p>`,
+      code: `point = (3, 5)
+print(point[0])
+
+numbers = {1, 2, 2, 3, 3, 3}
+print(numbers)   # {1, 2, 3}
+
+a = {1, 2, 3}
+b = {2, 3, 4}
+print(a | b)   # 并集
+print(a & b)   # 交集` },
+    { id: "4-3", title: "字典 dict",
+      intro: `<p>字典是「键值对」<code>{key: value}</code>。</p>`,
+      code: `student = {"name": "小明", "age": 18, "score": 92}
+print(student["name"])
+student["city"] = "北京"
+print(student)
+
+for key, value in student.items():
+    print(f"{key} -> {value}")` }
+  ]},
+  { id: "ch5", title: "第五章 · 函数", lessons: [
+    { id: "5-1", title: "定义与调用函数",
+      intro: `<p><code>def 函数名():</code> 定义,<code>return</code> 返回。</p>`,
+      code: `def greet():
+    print("你好,欢迎学习 Python!")
+
+def add(a, b):
+    return a + b
+
+greet()
+print(add(3, 5))` },
+    { id: "5-2", title: "参数与返回值",
+      intro: `<p>默认参数 <code>def f(a, b=10)</code>;一次返回多个值。</p>`,
+      code: `def power(base, exp=2):
+    return base ** exp
+
+print(power(3))     # 9
+print(power(3, 3))  # 27
+
+def info():
+    return "小明", 18
+
+name, age = info()
+print(f"姓名:{name},年龄:{age}")` },
+    { id: "5-3", title: "lambda 与作用域",
+      intro: `<p><code>lambda 参数: 表达式</code> 一句话函数。</p>`,
+      code: `double = lambda x: x * 2
+print(double(5))
+
+nums = [1, 2, 3, 4, 5]
+squares = list(map(lambda x: x ** 2, nums))
+evens = list(filter(lambda x: x % 2 == 0, nums))
+print("平方:", squares)
+print("偶数:", evens)` }
+  ]},
+  { id: "ch6", title: "第六章 · 文件与异常", lessons: [
+    { id: "6-1", title: "文件读写",
+      intro: `<p><code>open()</code> 打开,<code>with</code> 自动关闭。<code>"w"</code> 写、<code>"r"</code> 读。</p>`,
+      code: `with open("demo.txt", "w", encoding="utf-8") as f:
+    f.write("第一行\\n第二行\\n")
+
+with open("demo.txt", "r", encoding="utf-8") as f:
+    print(f.read())` },
+    { id: "6-2", title: "异常处理 try/except",
+      intro: `<p><code>try/except</code> 抓住异常,<code>finally</code> 总会执行。</p>`,
+      code: `try:
+    result = 10 / 0
+except ZeroDivisionError as e:
+    print("出错了:", e)
+finally:
+    print("这段无论如何都执行")
+
+try:
+    num = int("abc")
+except ValueError:
+    print("这不是一个合法的数字")` }
+  ]},
+  { id: "ch7", title: "第七章 · 面向对象", lessons: [
+    { id: "7-1", title: "类与对象",
+      intro: `<p>类是蓝图,对象是实例。<code>__init__</code> 构造,<code>self</code> 指对象。</p>`,
+      code: `class Dog:
+    def __init__(self, name, age):
+        self.name = name
+        self.age = age
+
+    def bark(self):
+        print(f"{self.name} 汪汪叫!")
+
+dog = Dog("旺财", 3)
+dog.bark()` },
+    { id: "7-2", title: "继承与多态",
+      intro: `<p><code>class 子类(父类):</code> 继承;重写方法实现多态。</p>`,
+      code: `class Animal:
+    def __init__(self, name):
+        self.name = name
+    def speak(self):
+        print(f"{self.name} 发出声音")
+
+class Cat(Animal):
+    def speak(self):
+        print(f"{self.name} 喵喵叫")
+
+class Bird(Animal):
+    def speak(self):
+        print(f"{self.name} 叽叽喳喳")
+
+for a in [Cat("咪咪"), Bird("小蓝")]:
+    a.speak()` },
+    { id: "7-3", title: "特殊方法",
+      intro: `<p>魔术方法让对象支持 <code>+</code>、<code>print</code> 等。</p>`,
+      code: `class Point:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+    def __str__(self):
+        return f"点({self.x}, {self.y})"
+    def __add__(self, other):
+        return Point(self.x + other.x, self.y + other.y)
+
+print(Point(1, 2) + Point(3, 4))` }
+  ]},
+  { id: "ch8", title: "第八章 · 进阶语法", lessons: [
+    { id: "8-1", title: "列表推导式",
+      intro: `<p><code>[表达式 for x in 序列 if 条件]</code>。</p>`,
+      code: `squares = [x ** 2 for x in range(1, 6)]
+print("平方:", squares)
+
+evens = [x for x in range(20) if x % 2 == 0]
+print("偶数:", evens)` },
+    { id: "8-2", title: "生成器",
+      intro: `<p><code>yield</code> 逐个产出值,省内存。</p>`,
+      code: `def countdown(n):
+    while n > 0:
+        yield n
+        n -= 1
+
+for num in countdown(5):
+    print(num)
+
+gen = (x * 2 for x in range(5))
+print(next(gen))
+print(list(gen))` },
+    { id: "8-3", title: "装饰器",
+      intro: `<p>装饰器在不改原函数的前提下包一层功能。</p>`,
+      code: `import time
+
+def timer(func):
+    def wrapper(*args, **kwargs):
+        start = time.time()
+        result = func(*args, **kwargs)
+        print(f"耗时 {time.time() - start:.4f} 秒")
+        return result
+    return wrapper
+
+@timer
+def slow_sum(n):
+    return sum(range(n))
+
+print(slow_sum(100000))` }
+  ]},
+  { id: "ch9", title: "第九章 · 模块与标准库", lessons: [
+    { id: "9-1", title: "import 与模块",
+      intro: `<p><code>import math</code> 后 <code>math.sqrt(9)</code>。</p>`,
+      code: `import math
+print(math.pi)
+print(math.sqrt(16))
+print(math.floor(3.7))
+
+from math import ceil
+print(ceil(3.1))
+
+import random
+print(random.randint(1, 100))` },
+    { id: "9-2", title: "常用标准库",
+      intro: `<p><code>random</code> <code>datetime</code> <code>json</code> 开箱即用。</p>`,
+      code: `import datetime
+now = datetime.datetime.now()
+print(now.strftime("%Y-%m-%d %H:%M:%S"))
+
+import json
+data = {"name": "小明", "skills": ["Python", "Web"]}
+text = json.dumps(data, ensure_ascii=False)
+print(text)
+print(json.loads(text)["skills"])` }
+  ]},
+  { id: "ch10", title: "第十章 · 实战项目", lessons: [
+    { id: "10-1", title: "实战一:猜数字",
+      intro: `<p>综合 <code>random</code> + <code>while</code> + <code>input</code>。</p>`,
+      code: `import random
+
+target = random.randint(1, 100)
+count = 0
+while True:
+    guess = int(input("猜一个 1~100 的数字:"))
+    count += 1
+    if guess < target:
+        print("太小了")
+    elif guess > target:
+        print("太大了")
+    else:
+        print(f"答对了!猜了 {count} 次")
+        break` },
+    { id: "10-2", title: "实战二:待办清单",
+      intro: `<p>列表 + 循环 + 输入做待办清单。</p>`,
+      code: `todos = []
+def add():
+    todos.append(input("输入新任务:"))
+def show():
+    for i, t in enumerate(todos, 1):
+        print(f"{i}. {t}")
+
+add()
+add()
+show()` },
+    { id: "10-3", title: "实战三:词频统计",
+      intro: `<p>统计单词出现次数。</p>`,
+      code: `from collections import Counter
+
+text = "python is great and python is easy"
+counter = Counter(text.split())
+
+for word, count in counter.most_common():
+    print(f"{word}: {count} 次")` }
+  ]}
+];
+const STORAGE_PROGRESS = "py_learn_progress_v1";
+let flatLessons = [], currentLessonId = null, lessonEditor = null;
+function loadProgress() { try { return JSON.parse(localStorage.getItem(STORAGE_PROGRESS) || "{}"); } catch (e) { return {}; } }
+function saveProgress(p) { try { localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(p)); } catch (e) {} }
+function buildFlat() { flatLessons = []; COURSES.forEach((ch, ci) => ch.lessons.forEach((ls, li) => flatLessons.push({ ...ls, chapter: ch, chIndex: ci, lessonIndex: li }))); }
+
+function renderSidebar() {
+  const progress = loadProgress();
+  const doneCount = flatLessons.filter((l) => progress[l.id]).length;
+  const pct = flatLessons.length ? Math.round((doneCount / flatLessons.length) * 100) : 0;
+  const sb = document.getElementById("sidebar");
+  let html = `<div class="progress"><div class="label">进度:${doneCount}/${flatLessons.length} (${pct}%)</div><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+  COURSES.forEach((ch, ci) => {
+    html += `<div class="chapter" data-ch="${ci}"><div class="chapter-title"><span class="arrow">▾</span><span>${ch.title}</span></div><div class="chapter-body">`;
+    ch.lessons.forEach((ls) => {
+      const done = progress[ls.id] ? "✓" : "";
+      html += `<div class="lesson${ls.id === currentLessonId ? " active" : ""}" data-id="${ls.id}"><span class="idx">${ci + 1}.${ch.lessons.indexOf(ls) + 1}</span><span style="flex:1">${ls.title}</span><span class="mark ${done ? "done" : ""}">${done || ""}</span></div>`;
+    });
+    html += `</div></div>`;
+  });
+  sb.innerHTML = html;
+  sb.querySelectorAll(".chapter-title").forEach((t) => t.addEventListener("click", () => t.parentElement.classList.toggle("closed")));
+  sb.querySelectorAll(".lesson").forEach((el) => el.addEventListener("click", () => loadLesson(el.dataset.id)));
+}
+function loadLesson(id) {
+  currentLessonId = id;
+  const lesson = flatLessons.find((l) => l.id === id);
+  if (!lesson) return;
+  document.getElementById("lesson-title").textContent = lesson.title;
+  document.getElementById("lesson-sub").textContent = `第 ${lesson.chIndex + 1} 章 · ${lesson.chapter.title.replace(/^第.+?·\s*/, "")}`;
+  document.getElementById("lesson-intro").innerHTML = lesson.intro;
+  lessonEditor.setCode(lesson.code);
+  document.getElementById("lesson-output").innerHTML = "";
+  renderSidebar();
+  const idx = flatLessons.indexOf(lesson);
+  document.getElementById("btn-prev").disabled = idx <= 0;
+  document.getElementById("btn-next").disabled = idx >= flatLessons.length - 1;
+  document.getElementById("btn-done").textContent = loadProgress()[id] ? "✓ 已完成" : "✓ 标记完成";
+}
+async function runLessonCode() {
+  const out = document.getElementById("lesson-output"); out.innerHTML = "";
+  const code = lessonEditor.getCode(); if (!code.trim()) return;
+  const btn = document.getElementById("btn-run"); btn.disabled = true; btn.textContent = "运行中…";
+  try { renderOutput(out, await runCode(code)); } finally { btn.disabled = false; btn.textContent = "运行代码"; }
+}
+function markDone() {
+  const pp = loadProgress();
+  if (pp[currentLessonId]) delete pp[currentLessonId]; else pp[currentLessonId] = true;
+  saveProgress(pp); renderSidebar();
+  document.getElementById("btn-done").textContent = pp[currentLessonId] ? "✓ 已完成" : "✓ 标记完成";
+}
+function gotoLesson(offset) { const idx = flatLessons.findIndex((l) => l.id === currentLessonId); const n = flatLessons[idx + offset]; if (n) loadLesson(n.id); }
+function initCourses() {
+  if (!flatLessons.length) buildFlat();
+  if (!lessonEditor) lessonEditor = new PyEditor(document.getElementById("lesson-code"));
+  if (!currentLessonId) currentLessonId = flatLessons[0].id;
+  renderSidebar(); loadLesson(currentLessonId);
+  loadPyodideInstance().catch(() => {});
+}
+
+/* ============ Modal / Toast ============ */
+function openModal(title, bodyHTML, onConfirm, extraButtons) {
+  const modal = document.getElementById("modal");
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = bodyHTML;
+  const foot = document.getElementById("modal-foot");
+  let btns = `<button class="btn ghost" data-act="cancel">取消</button>`;
+  if (extraButtons && extraButtons.length) extraButtons.forEach((b) => { btns += `<button class="btn ${b.cls || ""}" data-act="x-${b.label}">${b.label}</button>`; });
+  btns += `<button class="btn primary" data-act="ok">确定</button>`;
+  foot.innerHTML = btns;
+  modal.classList.remove("hidden");
+  const close = () => modal.classList.add("hidden");
+  foot.querySelector('[data-act="cancel"]').addEventListener("click", close);
+  document.getElementById("modal-close").addEventListener("click", close);
+  modal.addEventListener("click", (e) => { if (e.target === modal) close(); });
+  if (extraButtons) extraButtons.forEach((b, i) => { foot.querySelector(`[data-act="x-${b.label}"]`).addEventListener("click", b.act); });
+  foot.querySelector('[data-act="ok"]').addEventListener("click", () => onConfirm(close));
+}
+function toast(msg, isErr) {
+  const t = document.createElement("div"); t.className = "toast"; t.style.borderColor = isErr ? "#e5534b" : "var(--border2)"; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; }, 2200);
+  setTimeout(() => t.remove(), 2600);
+}
+
+/* ============ 事件绑定 + 初始化 ============ */
+document.addEventListener("DOMContentLoaded", () => {
+  renderDock(); goEmpty();
+
+  const termInput = document.getElementById("term-input");
+  termInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitTerminalLine(); } });
+  document.getElementById("term-clear").addEventListener("click", () => document.getElementById("term-output").innerHTML = "");
+  document.getElementById("term-output").addEventListener("click", () => termInput.focus());
+  document.getElementById("term-save").addEventListener("click", openSaveProjectModal);
+
+  document.getElementById("btn-run").addEventListener("click", runLessonCode);
+  document.getElementById("btn-reset").addEventListener("click", () => { const lesson = flatLessons.find((l) => l.id === currentLessonId); if (lesson) lessonEditor.setCode(lesson.code); });
+  document.getElementById("btn-done").addEventListener("click", markDone);
+  document.getElementById("btn-prev").addEventListener("click", () => gotoLesson(-1));
+  document.getElementById("btn-next").addEventListener("click", () => gotoLesson(1));
+  document.getElementById("btn-reset-progress").addEventListener("click", () => { if (confirm("清空学习进度?")) { saveProgress({}); renderSidebar(); } });
+  document.getElementById("lesson-code").addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); runLessonCode(); } });
+
+  document.getElementById("proj-new").addEventListener("click", openNewProjectModal);
+  document.getElementById("lib-import").addEventListener("click", openImportLibraryModal);
+
+  document.getElementById("gen-btn").addEventListener("click", () => doGenerate());
+  document.getElementById("gen-query").addEventListener("keydown", (e) => { if (e.key === "Enter") doGenerate(); });
+  document.getElementById("gen-run").addEventListener("click", async () => { const out = document.getElementById("gen-output"); out.innerHTML = ""; renderOutput(out, await runCode(genEditor ? genEditor.getCode() : "")); });
+  document.getElementById("gen-copy").addEventListener("click", () => copyText(genEditor ? genEditor.getCode() : ""));
+
+  document.getElementById("btn-reset-all").addEventListener("click", () => {
+    if (confirm("确定清除所有数据?这会删除项目、库、进度、图标和主题设置。")) {
+      localStorage.removeItem("py_projects"); localStorage.removeItem("py_libs");
+      localStorage.removeItem("py_dock_icons"); localStorage.removeItem("py_default_pkgs");
+      localStorage.removeItem(STORAGE_PROGRESS); localStorage.removeItem("py_theme");
+      applyTheme(); renderDock(); toast("已清除所有数据");
+    }
+  });
+
+  loadPyodideInstance().catch(() => {});
+});
+</script>
+</body>
+</html>
