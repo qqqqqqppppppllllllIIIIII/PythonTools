@@ -3,11 +3,14 @@
 //  Python 学习工具 - iOS 壳
 //
 //  用法:在 Xcode 里新建一个 SwiftUI App 项目,把自动生成的 ContentView.swift
-//  内容全部删掉,粘贴本文件内容即可。然后把 python学习工具-v3.html 重命名为
-//  index.html,拖进 Xcode 左侧项目导航器,勾选 "Copy items if needed" 和你的 target。
+//  内容全部删掉,粘贴本文件内容即可。然后把 python学习工具-offline.html
+//  (单文件离线版,已内置 Python 运行时 + 本地 AI 模型库)重命名为 index.html,
+//  拖进 Xcode 左侧项目导航器,勾选 "Copy items if needed" 和你的 target。
 //
 //  说明:这个壳用 WKWebView 加载 index.html,并补齐了网页里 alert / confirm /
 //  prompt(对应 Python 的 input())三个弹窗,否则它们在 iOS App 里默认不显示。
+//  注意:本地 3B 代码 AI 需要 WebGPU(iOS 17+ / Safari 17+ 才支持);
+//  内置 Python 与教程、项目、速查等全部离线可用。
 //
 import SwiftUI
 import WebKit
@@ -33,7 +36,7 @@ struct WebViewContainer: UIViewRepresentable {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             webView.loadHTMLString(
-                "<h1>找不到 index.html</h1><p>请把 python学习工具-v3.html 重命名为 index.html 并拖进项目。</p>",
+                "<h1>找不到 index.html</h1><p>请把 python学习工具-offline.html 重命名为 index.html 并拖进项目。</p>",
                 baseURL: nil
             )
         }
